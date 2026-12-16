@@ -38,6 +38,18 @@ class TestLoadUsageRecords(unittest.TestCase):
         self.assertEqual(records[0].inode_pct, Decimal("64.25"))
         self.assertEqual(records[1].used_gb, Decimal("0"))
 
+    def test_valid_csv_with_utf8_bom_and_permuted_columns(self) -> None:
+        path = Path(self.temp_dir.name) / "bom_permuted.csv"
+        path.write_bytes(
+            b"\xef\xbb\xbfhost,inode_pct,date,total_gb,used_gb\n"
+            b"db-prod-01,64.0,2026-09-02,1000,790\n"
+        )
+        records = load_usage_records(path)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].host, "db-prod-01")
+        self.assertEqual(records[0].date, date(2026, 9, 2))
+        self.assertEqual(records[0].used_gb, Decimal("790"))
+
     def test_missing_csv_file_raises_validation_error(self) -> None:
         with self.assertRaises(ValidationError):
             load_usage_records(Path(self.temp_dir.name) / "nonexistent.csv")
@@ -222,6 +234,8 @@ class TestLoadRules(unittest.TestCase):
             '[{"id":"2","host":"h1","type":"daily_growth_gb","min_delta_gb":40,"streak_days":2.5}]',
             '[{"id":"3","host":"h1","type":"days_to_full","lookback_days":4.0,"max_days_left":5}]',
             '[{"id":"4","host":"h1","type":"inode_divergence","min_gap_pct":false}]',
+            '[{"id":"1","host":"h1","type":"utilization_pct","threshold_pct":NaN,"hysteresis_pct":0}]',
+            '[{"id":"1","host":"h1","type":"days_to_full","lookback_days":2,"max_days_left":Infinity}]',
         ]
         for idx, payload in enumerate(bad_payloads):
             path = self._write_json(payload, f"type_{idx}.json")

@@ -186,6 +186,13 @@ def evaluate_inode_divergence_rule(
     return alerts
 
 
+def rule_id_sort_key(rule_id: str) -> tuple[int, int, str]:
+    """Sort pure-digit rule IDs numerically before non-numeric string IDs."""
+    if rule_id.isascii() and rule_id.isdigit():
+        return (0, int(rule_id), rule_id)
+    return (1, 0, rule_id)
+
+
 def evaluate_rules(records: list[UsageRecord], rules: list[Rule]) -> list[Alert]:
     """Evaluate all configured rules independently and return alerts sorted by (date, rule_id)."""
     records_by_host = group_records_by_host(records)
@@ -207,5 +214,5 @@ def evaluate_rules(records: list[UsageRecord], rules: list[Rule]) -> list[Alert]
         else:
             raise TypeError(f"Unsupported rule type: {type(rule).__name__}")
 
-    all_alerts.sort(key=lambda alert: (alert.date, alert.rule_id))
+    all_alerts.sort(key=lambda alert: (alert.date, rule_id_sort_key(alert.rule_id)))
     return all_alerts

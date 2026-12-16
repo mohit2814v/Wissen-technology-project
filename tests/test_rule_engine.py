@@ -129,7 +129,6 @@ class TestUtilizationRule(unittest.TestCase):
         # 855.00 / 1000 * 100 = 85.5% >= 85.5%
         # 840.00 / 1000 * 100 = 84.0% (exact reset threshold: no reset)
         # 839.99 / 1000 * 100 = 83.999% < 84.0% (resets)
-        # Also test non-terminating fraction: 1/3 >= 33.333333... vs 1/3 * 100 with total=3
         records = [
             make_record(0, "854.99", 1000),
             make_record(1, "855.00", 1000),
@@ -146,6 +145,15 @@ class TestUtilizationRule(unittest.TestCase):
                 "2026-09-06 1 srv-01 utilization_pct >= 85.5%",
             ],
         )
+
+    def test_utilization_repeating_decimal_fraction(self) -> None:
+        rule = UtilizationRule("1", "srv-01", Decimal("66.666667"), Decimal("0"))
+        records = [
+            make_record(0, "2", 3),         # 66.666666...% < 66.666667%
+            make_record(1, "2.000001", 3),  # 66.6667% >= 66.666667% -> FIRE
+        ]
+        alerts = evaluate_rules(records, [rule])
+        self.assertEqual([a.date for a in alerts], [date(2026, 9, 2)])
 
 
 class TestDailyGrowthRule(unittest.TestCase):
@@ -367,6 +375,31 @@ class TestDaysToFullRule(unittest.TestCase):
         alerts = evaluate_rules(records, [rule])
         self.assertEqual([a.date for a in alerts], [date(2026, 9, 6)])
 
+    def test_days_to_full_rearms_when_positive_growth_slows(self) -> None:
+        rule = DaysToFullRule("3", "srv-01", lookback_days=2, max_days_left=5)
+        records = [
+            make_record(0, 700, 1000),
+            make_record(1, 750, 1000),  # +50
+            make_record(2, 800, 1000),  # +50 -> avg=50, rem=200 -> 4d <= 5 -> FIRE
+            make_record(3, 802, 1000),  # +2 -> avg=26 (>0), rem=198 -> 7.61d > 5 -> rearms
+            make_record(4, 880, 1000),  # +78 -> avg=40, rem=120 -> 3d <= 5 -> FIRE again
+        ]
+        alerts = evaluate_rules(records, [rule])
+        self.assertEqual(
+            [a.date for a in alerts],
+            [date(2026, 9, 3), date(2026, 9, 5)],
+        )
+
+    def test_days_to_full_max_days_left_zero(self) -> None:
+        rule = DaysToFullRule("3", "srv-01", lookback_days=1, max_days_left=Decimal("0"))
+        records = [
+            make_record(0, 950, 1000),
+            make_record(1, 999, 1000),   # rem=1 -> > 0 -> no fire
+            make_record(2, 1000, 1000),  # rem=0, growth=+1 -> 0 <= 0 -> FIRE
+        ]
+        alerts = evaluate_rules(records, [rule])
+        self.assertEqual([a.date for a in alerts], [date(2026, 9, 3)])
+
 
 class TestInodeDivergenceRule(unittest.TestCase):
     def test_inode_divergence_below_threshold_does_not_fire(self) -> None:
@@ -459,15 +492,16 @@ class TestMultiHostAndMultiRule(unittest.TestCase):
         self.assertEqual(alerts_ordered, expected)
         self.assertEqual(alerts_reversed, expected)
 
-    def test_same_day_alerts_sorted_lexicographically_by_rule_id(self) -> None:
+    def test_same_day_alerts_sorted_numerically_then_lexicographically_by_rule_id(self) -> None:
+        # Deliberately unsorted input order to prove sorting actually occurs.
         rules = [
+            UtilizationRule("rule-a", "host-a", Decimal("80"), Decimal("0")),
             UtilizationRule("10", "host-a", Decimal("80"), Decimal("0")),
             UtilizationRule("2", "host-a", Decimal("80"), Decimal("0")),
-            UtilizationRule("rule-a", "host-a", Decimal("80"), Decimal("0")),
         ]
         records = [make_record(0, 850, 1000, host="host-a")]
         alerts = evaluate_rules(records, rules)
-        self.assertEqual([a.rule_id for a in alerts], ["10", "2", "rule-a"])
+        self.assertEqual([a.rule_id for a in alerts], ["2", "10", "rule-a"])
 
     def test_empty_rule_list_and_absent_host_and_no_qualifying_alerts(self) -> None:
         records = [make_record(0, 100, 1000, host="host-a")]
